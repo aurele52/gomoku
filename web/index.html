@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gomoku</title>
+  <link rel="stylesheet" href="/css/main.css">
+</head>
+<body>
+  <header><div class="logo">五</div><div><div class="eyebrow">42 / GOMOKU</div><h1>Gomoku</h1></div><div class="right">Moteur C++ · 19 × 19</div></header>
+  <main>
+    <div class="inspection-sidebar">
+    <section class="panel section inspection-navigation">
+    <h2>Inspection du moteur</h2>
+    <a class="architecture-link"
+       href="/architecture"
+       target="_blank"
+       rel="noopener">
+       Architecture du moteur ↗
+    </a>
+    <input type="hidden" id="inspectionMode" value="off">
+    <button type="button" class="inspection-button" data-mode="off" aria-pressed="true">Désactivée</button>
+    <nav id="inspectionMenu" aria-label="Visualisations">
+    <details class="inspection-group" open>
+    <summary>Superpositions du plateau</summary>
+    <button type="button" class="inspection-button" data-mode="candidates" aria-pressed="false">Candidats du moteur</button>
+    <button type="button" class="inspection-button" data-mode="legal" aria-pressed="false">Coups légaux et interdits</button>
+    <button type="button" class="inspection-button" data-mode="captures" aria-pressed="false">Captures possibles</button>
+    <button type="button" class="inspection-button" data-mode="heuristic" aria-pressed="false">Carte thermique heuristique</button>
+    <button type="button" class="inspection-button" data-mode="dynamic" aria-pressed="false">Influence du profil dynamique</button>
+    </details>
+    <details class="inspection-group" open>
+    <summary>Inspection d'une case</summary>
+    <button type="button" class="inspection-button" data-mode="zobrist" aria-pressed="false">Hash Zobrist</button>
+    <button type="button" class="inspection-button" data-mode="bits" aria-pressed="false">Bitboards</button>
+    <button type="button" class="inspection-button" data-mode="incremental" aria-pressed="false">Lignes du cache incrémental</button>
+    <button type="button" class="inspection-button" data-mode="transition" aria-pressed="false">Simulation Apply / Undo</button>
+    </details>
+    <details class="inspection-group" open>
+    <summary>Dernier coup joué</summary>
+    <button type="button" class="inspection-button" data-mode="lastHash" aria-pressed="false">Transition Zobrist</button>
+    <button type="button" class="inspection-button" data-mode="lastCaptures" aria-pressed="false">Captures réalisées</button>
+    <button type="button" class="inspection-button" data-mode="lastCache" aria-pressed="false">Cache réellement modifié</button>
+    <button type="button" class="inspection-button" data-mode="lastEval" aria-pressed="false">Évolution de l'évaluation</button>
+    </details>
+    <details class="inspection-group" open>
+    <summary>Dernière recherche IA</summary>
+    <button type="button" class="inspection-button" data-mode="root" aria-pressed="false">Ordre réel à la racine</button>
+    <button type="button" class="inspection-button" data-mode="negamax" aria-pressed="false">Scores Negamax</button>
+    <button type="button" class="inspection-button" data-mode="cost" aria-pressed="false">Coût des branches</button>
+    <button type="button" class="inspection-button" data-mode="alpha" aria-pressed="false">Coupures Alpha-Beta</button>
+    <button type="button" class="inspection-button" data-mode="lmr" aria-pressed="false">Late Move Reductions</button>
+    <button type="button" class="inspection-button" data-mode="tt" aria-pressed="false">Table de transposition</button>
+    <button type="button" class="inspection-button" data-mode="iterations" aria-pressed="false">Iterative Deepening</button>
+    <button type="button" class="inspection-button" data-mode="workers" aria-pressed="false">Lazy SMP</button>
+    <button type="button" class="inspection-button" data-mode="history" aria-pressed="false">History Heuristic</button>
+    <button type="button" class="inspection-button" data-mode="killers" aria-pressed="false">Killer Moves</button>
+    <button type="button" class="inspection-button" data-mode="pvs" aria-pressed="false">Principal Variation Search</button>
+    <button type="button" class="inspection-button" data-mode="proof" aria-pressed="false">Preuves tactiques / VCF</button>
+    <button type="button" class="inspection-button" data-mode="pv" aria-pressed="false">Suite reconstruite depuis la TT</button>
+    <button type="button" class="inspection-button" data-mode="stats" aria-pressed="false">Statistiques globales</button>
+    </details>
+    </nav>
+    <div id="traceActions" hidden>
+          <div class="actions" style="margin-top:10px">
+            <button id="traceSearch">Analyser</button>
+            <button id="tracePosition">Voir position analysée</button>
+          </div>
+          <div class="muted" style="margin-top:7px">
+            Enregistrement activé uniquement dans les modes avancés.
+          </div>
+        </div>
+
+        <div id="traceHistoryOptions" hidden>
+          <label for="tracePlayer">Joueur</label>
+          <select id="tracePlayer">
+            <option value="1">Noirs</option>
+            <option value="2">Blancs</option>
+          </select>
+        </div>
+
+        <div id="traceKillerOptions" hidden>
+          <label for="tracePly">Profondeur mémorisée</label>
+          <select id="tracePly"></select>
+        </div>
+
+
+    </section>
+    <section class="panel section" id="inspectionExplanationPanel">
+    <h2>Principe de l’algorithme</h2>
+    <p id="inspectionExplanation" class="inspection-description"></p>
+    </section>
+    <section class="panel section" id="inspectionDataPanel">
+    <h2>Données réelles</h2>
+    <div id="inspectionContext" class="muted"></div>
+    <pre id="inspectionDetails" hidden></pre>
+    </section>
+    </div>
+    <section class="panel">
+      <div class="board-header"><div><strong>Plateau de jeu</strong><div class="muted" id="turn">Chargement…</div></div><div id="status">En cours</div></div>
+      <div class="canvas-wrap"><canvas id="board" width="760" height="760" aria-label="Plateau Gomoku"></canvas></div>
+      <div class="footer"><span class="muted" id="boardInstruction">Clique sur une intersection pour poser une pierre.</span><label class="zone-toggle">
+        <input type="checkbox" id="showZones">
+        Zones de recherche
+        <span id="zoneCount"></span>
+      </label>
+      <span id="loading"><span class="spinner"></span>Calcul de l’IA…</span></div>
+
+
+      <div class="game-tools">
+        <div class="actions">
+          <button id="saveGame">Sauvegarder</button>
+          <button id="loadGame">Charger</button>
+          <input type="file" id="gameFile"
+                 accept=".json,application/json" hidden>
+        </div>
+
+        <div class="replay-controls">
+          <button id="replayFirst" title="Debut">|&lt;</button>
+          <button id="replayPrev" title="Coup precedent">&lt;</button>
+          <strong id="replayCount">0 / 0</strong>
+          <button id="replayNext" title="Coup suivant">&gt;</button>
+          <button id="replayLive" title="Partie actuelle">&gt;|</button>
+        </div>
+
+        <div class="muted" id="replayStatus">
+          Partie actuelle
+        </div>
+      </div>
+    </section>
+    <aside>
+      <section class="panel section">
+        <h2>Nouvelle partie</h2>
+        <div class="field-grid"><div><label for="mode">Mode de jeu</label><select id="mode"><option value="human-ai">Humain contre IA</option><option value="human-human">Deux humains</option><option value="ai-ai">IA contre IA</option></select></div><div><label for="depth">Profondeur max.</label><select id="depth"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option selected>10</option></select></div></div>
+        <div class="actions"><button class="primary wide" id="new">Nouvelle partie</button><button id="undo">Annuler</button><button id="hint">Suggérer un coup</button><button id="step">Coup IA</button><button id="auto">Lancer IA vs IA</button></div>
+        <div id="error" role="alert"></div>
+      </section>
+      <section class="panel section"><h2>Captures</h2><div class="scores"><div class="score-card"><div class="top"><span class="stone-dot"></span> Noirs · X</div><strong id="black">0 <small class="muted">/ 10</small></strong></div><div class="score-card"><div class="top"><span class="stone-dot white"></span> Blancs · O</div><strong id="white">0 <small class="muted">/ 10</small></strong></div></div></section>
+      <section class="panel section"><h2>Dernière recherche IA</h2><div class="metrics"><div class="metric"><div class="muted">Temps de calcul</div><strong id="ms">—</strong></div><div class="metric"><div class="muted">Score</div><strong id="score">—</strong></div><div class="metric"><div class="muted">Nœuds explorés</div><strong id="nodes">—</strong></div><div class="metric"><div class="muted">Coupures Alpha-Beta</div><strong id="cutoffs">—</strong></div>
+        <div class="metric">
+          <div class="muted">Itération retenue</div>
+          <strong id="reachedDepth">—</strong></div>
+        <div class="metric">
+          <div class="muted">Profondeur visitée</div>
+          <strong id="maxPly">—</strong>
+        </div></div></section>
+      <section class="panel section">
+        <h2>Profil comportemental</h2>
+        <div class="metrics">
+          <div class="metric">
+            <div class="muted">Noirs · X</div>
+            <strong id="behaviorBlack">Neutre</strong>
+            <div class="muted" id="behaviorBlackStats"></div>
+          </div>
+          <div class="metric">
+            <div class="muted">Blancs · O</div>
+            <strong id="behaviorWhite">Neutre</strong>
+            <div class="muted" id="behaviorWhiteStats"></div>
+          </div>
+        </div>
+      </section>
+      <section class="panel section"><h2>Historique des coups</h2><div class="history" id="history"><span class="muted">Aucun coup</span></div></section>
+    </aside>
+  </main>
+<div id="inspectionHover" hidden></div>
+<script src="/js/inspection/controller.js"></script>
+<script src="/js/inspection/overlays.js"></script>
+<script src="/js/inspection/details.js"></script>
+<script src="/js/inspection/tooltip.js"></script>
+<script src="/js/inspection/descriptions.js"></script>
+<script src="/js/inspection/menu.js"></script>
+<script src="/js/inspection/last-move.js"></script>
+<script src="/js/inspection/search.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>

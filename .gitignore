@@ -1,0 +1,19 @@
+# Compilation
+/Gomoku
+/build/
+*.o
+*.d
+
+# Python
+__pycache__/
+*.pyc
+
+# Instrumentation
+*.gcda
+*.gcno
+*.profraw
+
+# Fichiers temporaires
+*.log
+*.swp
+*~

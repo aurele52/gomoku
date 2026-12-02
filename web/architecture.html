@@ -1,0 +1,1288 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gomoku — Architecture du moteur</title>
+
+<link rel="stylesheet" href="/css/architecture.css">
+</head>
+
+<body>
+<header>
+    <div class="header-inner">
+        <div class="brand"><span>42 /</span> GOMOKU</div>
+
+        <nav>
+            <a href="/">← Retour au jeu</a>
+            <a href="#architecture">Architecture</a>
+            <a href="#cycle">Cycle d'un coup</a>
+            <a href="#negamax">Nœud Negamax</a>
+            <a href="#invariants">Invariants</a>
+            <a href="#fichiers">Fichiers</a>
+        </nav>
+    </div>
+</header>
+
+<main>
+
+<h1>Architecture du moteur Gomoku</h1>
+
+<p class="subtitle">
+    Vue complète du fonctionnement du moteur C++17 :
+    représentation du plateau, règles, intelligence artificielle,
+    recherche parallèle, évaluation, mémoire et interface graphique.
+</p>
+
+<div class="legend">
+    <span style="--color:var(--blue)">Interface et communication</span>
+    <span style="--color:var(--accent)">Règles et état</span>
+    <span style="--color:var(--purple)">Recherche</span>
+    <span style="--color:var(--orange)">Mémoire et évaluation</span>
+    <span style="--color:var(--red)">Rejet ou arrêt</span>
+</div>
+
+<!-- ===================================================
+     SCHEMA 1 : ARCHITECTURE
+     =================================================== -->
+
+<section id="architecture">
+<h2>01 — Architecture complète</h2>
+
+<p class="subtitle">
+    Les flèches représentent les principaux échanges et appels.
+    Les blocs associés sont détaillés à chaque niveau.
+</p>
+
+<div class="diagram">
+
+<div class="group">
+    <div class="group-title">Couche 1 · Entrées et interfaces</div>
+
+    <div class="row three">
+        <article class="node ui">
+            <h3>Interface web</h3>
+            <span class="file">
+                web/index.html · js/inspection/ · js/inspection/search.js
+            </span>
+            <ul>
+                <li>Plateau et événements utilisateur.</li>
+                <li>Humain contre IA, humain contre humain, IA contre IA.</li>
+                <li>Suggestions, sauvegarde et relecture.</li>
+                <li>Visualisation des algorithmes.</li>
+            </ul>
+        </article>
+
+        <article class="node ui">
+            <h3>Interface terminal</h3>
+            <span class="file">src/app/main.cpp</span>
+            <ul>
+                <li>Arguments de lancement.</li>
+                <li>Modes interactifs.</li>
+                <li>Benchmark et self-test.</li>
+                <li>Configuration de recherche.</li>
+            </ul>
+        </article>
+
+        <article class="node ui">
+            <h3>Protocole externe</h3>
+            <span class="file">src/protocol/Protocol.hpp · src/protocol/Protocol.cpp</span>
+            <ul>
+                <li>Mode --engine.</li>
+                <li>Mode --referee.</li>
+                <li>Communication avec les scripts de test.</li>
+                <li>Import de positions.</li>
+            </ul>
+        </article>
+    </div>
+</div>
+
+<div class="arrow">Commandes, requêtes HTTP ou positions importées</div>
+
+<div class="row two">
+    <article class="node ui">
+        <h3>Serveur HTTP local</h3>
+        <span class="file">src/web/Web.hpp · src/web/HttpServer.cpp / Routes.cpp / WebGame.cpp / GameJson.cpp</span>
+        <p>WebGame coordonne la partie interactive.</p>
+        <ul>
+            <li>/api/state, /api/new, /api/move.</li>
+            <li>/api/step, /api/hint, /api/undo.</li>
+            <li>/api/load, /api/replay, /api/inspect.</li>
+            <li>Validation des requêtes et réponses JSON.</li>
+        </ul>
+    </article>
+
+    <article class="node rules">
+        <h3>Gestion de la partie</h3>
+        <span class="file">WebGame · modes interactifs · Protocol</span>
+        <ul>
+            <li>État réel du plateau.</li>
+            <li>Détermination du joueur au trait.</li>
+            <li>Historique des coups dans les modes interactifs.</li>
+            <li>Déclenchement des recherches IA.</li>
+            <li>Application des coups réellement sélectionnés.</li>
+        </ul>
+    </article>
+</div>
+
+<div class="arrow">Position racine + joueur + configuration + profil</div>
+
+<div class="group">
+    <div class="group-title">Couche 2 · Contrôle de la recherche</div>
+
+    <div class="row two">
+        <article class="node search">
+            <h3>Search</h3>
+            <span class="file">src/search/Search.hpp · src/search/Search.cpp</span>
+            <ul>
+                <li>Configuration de profondeur et des optimisations.</li>
+                <li>bestMove() et bestMoveTimed().</li>
+                <li>Tables, historiques et buffers de recherche.</li>
+            </ul>
+        </article>
+
+        <article class="node search">
+            <h3>Iterative Deepening</h3>
+            <span class="file">src/search/IterativeDeepening.cpp</span>
+            <ul>
+                <li>Recherche progressive en profondeur.</li>
+                <li>Conservation du dernier résultat terminé.</li>
+                <li>Coup légal de secours si nécessaire.</li>
+                <li>Arrêt au budget temporel.</li>
+            </ul>
+        </article>
+    </div>
+
+    <div class="arrow">Recherche chronométrée : dispatch parallèle si activé</div>
+
+    <article class="node search">
+        <h3>Lazy SMP</h3>
+        <span class="file">src/parallel/LazySMP.cpp · src/parallel/Parallel.hpp</span>
+        <p>
+            Chaque worker possède son propre état de recherche.
+            Une table de transposition est partagée entre les workers.
+        </p>
+
+        <div class="row four">
+            <article class="node search">
+                <h3>Worker 0</h3>
+                <p>Principal</p>
+            </article>
+            <article class="node search">
+                <h3>Worker 1</h3>
+                <p>Assistant</p>
+            </article>
+            <article class="node search">
+                <h3>Worker 2</h3>
+                <p>Assistant</p>
+            </article>
+            <article class="node search">
+                <h3>Worker 3</h3>
+                <p>Assistant</p>
+            </article>
+        </div>
+
+        <div class="link">
+            Quatre workers dans la configuration habituelle.
+            Le nombre de workers est configurable.
+            Les résultats sont sélectionnés après synchronisation.
+        </div>
+    </article>
+</div>
+
+<div class="arrow">Chaque worker effectue sa propre recherche racine</div>
+
+<div class="group">
+    <div class="group-title">Couche 3 · Analyse tactique et classement</div>
+
+    <div class="row three">
+        <article class="node search">
+            <h3>Candidate Generation</h3>
+            <span class="file">src/search/Candidates.cpp</span>
+            <ul>
+                <li>Extraction des pierres via bitboards.</li>
+                <li>Fenêtres locales autour des pierres.</li>
+                <li>Suppression des doublons.</li>
+                <li>Classement des candidats.</li>
+                <li>Extension aux cases distantes si nécessaire.</li>
+            </ul>
+        </article>
+
+        <article class="node search">
+            <h3>Root Search</h3>
+            <span class="file">src/search/RootSearch.cpp</span>
+            <ul>
+                <li>Victoires immédiates.</li>
+                <li>Menaces adverses.</li>
+                <li>Défenses sûres parmi les candidats.</li>
+                <li>Promotion du meilleur coup précédent.</li>
+                <li>Recherche des coups racine.</li>
+            </ul>
+        </article>
+
+        <article class="node search">
+            <h3>Preuves tactiques</h3>
+            <span class="file">
+                src/tactics/ThreatSearch.hpp · src/tactics/ThreatProof.hpp
+            </span>
+            <ul>
+                <li>Recherche de victoires forcées.</li>
+                <li>VCF : Victory by Continuous Fours.</li>
+                <li>Limites de temps, profondeur et sondes.</li>
+                <li>Priorité tactique si une preuve est trouvée.</li>
+                <li>Conclusion anticipée pour certaines fourches prouvées.</li>
+            </ul>
+        </article>
+    </div>
+</div>
+
+<div class="arrow">Candidats filtrés et ordonnés</div>
+
+<div class="group">
+    <div class="group-title">Couche 4 · Recherche récursive</div>
+
+    <article class="node search">
+        <h3>Negamax + Alpha-Beta</h3>
+        <span class="file">src/search/Negamax.cpp</span>
+        <p>
+            Explore récursivement les positions enfants.
+            Le score adverse est inversé et la fenêtre Alpha-Beta
+            permet d'éviter certaines explorations inutiles.
+        </p>
+
+        <div class="row three">
+            <article class="node search">
+                <h3>PVS</h3>
+                <p>
+                    Fenêtres réduites puis nouvelles recherches
+                    lorsque nécessaire.
+                </p>
+            </article>
+
+            <article class="node search">
+                <h3>LMR</h3>
+                <span class="file">search/LMR.hpp</span>
+                <p>
+                    Réduction de profondeur des coups tardifs,
+                    avec protections tactiques.
+                </p>
+            </article>
+
+            <article class="node search">
+                <h3>Move Ordering</h3>
+                <span class="file">search/MoveOrdering.hpp</span>
+                <p>
+                    Priorités tactiques, meilleur coup TT,
+                    Killer Moves et History Heuristic.
+                </p>
+            </article>
+        </div>
+    </article>
+</div>
+
+<div class="arrow">
+    Appels aux règles, transitions, hachage et évaluation
+</div>
+
+<div class="group">
+    <div class="group-title">Couche 5 · Représentation et mémoire</div>
+
+    <div class="row two">
+        <article class="node rules">
+            <h3>Game</h3>
+            <span class="file">src/game/Game.hpp · src/game/Game.cpp</span>
+            <ul>
+                <li>Plateau de 361 intersections.</li>
+                <li>Deux ensembles de bitboards par ligne.</li>
+                <li>Compteurs de captures, tours et gagnant.</li>
+                <li>Détection des alignements de cinq.</li>
+                <li>Captures dans huit directions.</li>
+                <li>Double-trois et exception par capture.</li>
+                <li>Vérification des cinq cassables.</li>
+            </ul>
+        </article>
+
+        <article class="node memory">
+            <h3>Zobrist Hashing</h3>
+            <span class="file">src/memory/Zobrist.hpp</span>
+            <ul>
+                <li>Clé de 64 bits par case et couleur.</li>
+                <li>Hash des pierres par XOR.</li>
+                <li>Joueur au trait, captures, tours et gagnant.</li>
+                <li>Actualisation incrémentale après transition.</li>
+                <li>Clé de consultation de la TT.</li>
+            </ul>
+        </article>
+
+        <article class="node rules">
+            <h3>Apply / Undo</h3>
+            <span class="file">src/game/ScopedMove.hpp · src/game/Game.cpp</span>
+            <ul>
+                <li>Apply modifie temporairement la position.</li>
+                <li>MoveChanges décrit les cellules touchées.</li>
+                <li>UndoState conserve les informations nécessaires.</li>
+                <li>ScopedMove garantit la restauration automatique.</li>
+                <li>Les captures simulées sont également annulées.</li>
+            </ul>
+        </article>
+
+        <article class="node memory">
+            <h3>Transposition Table</h3>
+            <span class="file">
+                src/memory/Transposition.hpp · src/memory/SharedTT.cpp
+            </span>
+            <ul>
+                <li>Clé Zobrist de la position.</li>
+                <li>Score, profondeur, meilleur coup et borne.</li>
+                <li>EXACT, LOWER ou UPPER.</li>
+                <li>TT privée pour les recherches concernées.</li>
+                <li>TT partagée en Lazy SMP.</li>
+                <li>Atomic128 ou mécanisme de verrouillage.</li>
+                <li>Politique de remplacement des entrées.</li>
+            </ul>
+        </article>
+    </div>
+
+    <div class="link">
+        Game → MoveChanges → Zobrist incrémental → consultation TT
+    </div>
+</div>
+
+<div class="arrow">Position non terminale nécessitant une évaluation</div>
+
+<div class="group">
+    <div class="group-title">Couche 6 · Heuristique</div>
+
+    <div class="row three">
+        <article class="node memory">
+            <h3>Évaluation statique</h3>
+            <span class="file">src/evaluation/Evaluation.cpp</span>
+            <ul>
+                <li>Alignements ouverts et bloqués.</li>
+                <li>Motifs continus et discontinus.</li>
+                <li>Possibilité de former cinq pierres.</li>
+                <li>Captures potentielles et réalisées.</li>
+                <li>Menaces combinées.</li>
+                <li>Différence des contributions des deux joueurs.</li>
+            </ul>
+        </article>
+
+        <article class="node memory">
+            <h3>Cache incrémental</h3>
+            <span class="file">
+                Evaluation::Incremental · ScopedEvaluation
+            </span>
+            <ul>
+                <li>112 lignes horizontales, verticales et diagonales.</li>
+                <li>Encodage ternaire des lignes.</li>
+                <li>Tables de motifs précalculées.</li>
+                <li>Mémorisation des contributions.</li>
+                <li>Actualisation des lignes concernées.</li>
+                <li>Matérialisation paresseuse et restauration.</li>
+            </ul>
+        </article>
+
+        <article class="node memory">
+            <h3>Évaluation dynamique</h3>
+            <span class="file">src/evaluation/Behavior.hpp</span>
+            <ul>
+                <li>Observation des coups réellement joués.</li>
+                <li>Profil alignements ou captures.</li>
+                <li>Ajustement borné à 10 %.</li>
+                <li>Profil constant durant la recherche.</li>
+                <li>Profil neutre pour le protocole sans historique.</li>
+            </ul>
+        </article>
+    </div>
+</div>
+
+<div class="arrow">Score retourné vers Negamax, puis meilleur résultat racine</div>
+
+<div class="row two">
+    <article class="node search">
+        <h3>SearchResult</h3>
+        <span class="file">src/search/SearchResult.hpp</span>
+        <ul>
+            <li>Meilleur coup et score.</li>
+            <li>Profondeur retenue.</li>
+            <li>Profondeur maximale visitée.</li>
+            <li>Temps de calcul.</li>
+            <li>Statistiques de l'itération et travail total.</li>
+        </ul>
+    </article>
+
+    <article class="node ui">
+        <h3>Retour vers la partie</h3>
+        <span class="file">WebGame::compute · src/app/main.cpp · src/protocol/Protocol.cpp</span>
+        <ul>
+            <li>Suggestion sans modification de la partie.</li>
+            <li>Ou application du coup choisi.</li>
+            <li>Transmission des résultats au client.</li>
+            <li>Passage au tour suivant si nécessaire.</li>
+        </ul>
+    </article>
+</div>
+
+<div class="arrow">Données de diagnostic, indépendantes du jeu normal</div>
+
+<div class="group">
+    <div class="group-title">Couche transversale · Observation et validation</div>
+
+    <div class="row three">
+        <article class="node ui">
+            <h3>Inspector</h3>
+            <span class="file">src/web/inspection/Inspector.hpp</span>
+            <p>
+                Inspection à la demande du plateau,
+                des coups légaux, des hashes et du cache.
+            </p>
+        </article>
+
+        <article class="node ui">
+            <h3>SearchTrace</h3>
+            <span class="file">
+                src/diagnostics/SearchTrace.hpp · src/web/inspection/InspectorTrace.hpp
+            </span>
+            <p>
+                Traces optionnelles des racines, itérations,
+                workers, statistiques par branche et entrées TT.
+            </p>
+        </article>
+
+        <article class="node ui">
+            <h3>Tests et mesures</h3>
+            <span class="file">tests/ · scripts/ · src/diagnostics/Profiling.hpp</span>
+            <p>
+                Tests unitaires, différentiels, HTTP, benchmark,
+                tests concurrents et sanitizers.
+            </p>
+        </article>
+    </div>
+</div>
+
+</div>
+</section>
+
+
+<!-- ===================================================
+     SCHEMA 2 : CYCLE COMPLET
+     =================================================== -->
+
+<section id="cycle">
+<h2>02 — Cycle complet d'un coup</h2>
+
+<p class="subtitle">
+    Depuis la demande du joueur jusqu'à l'actualisation du plateau.
+    Le chemin humain évite la recherche récursive.
+</p>
+
+<div class="diagram">
+
+<div class="phase">PHASE A · Avant le coup</div>
+
+<div class="step">
+    <div class="number">1</div>
+    <article class="node ui">
+        <h3>Réception de la demande</h3>
+        <p>
+            Clic sur le plateau, commande terminal,
+            demande de suggestion ou déclenchement de l'IA.
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Contrôle de la demande</div>
+
+<div class="step">
+    <div class="number">2</div>
+    <article class="node rules">
+        <h3>Vérifications de la partie</h3>
+        <ul>
+            <li>Mode de jeu et joueur autorisé.</li>
+            <li>Partie non terminée.</li>
+            <li>Verrouillage de l'interface pendant une action.</li>
+            <li>Pas de coup réel pendant la relecture.</li>
+        </ul>
+    </article>
+</div>
+
+<div class="arrow">Qui choisit le coup ?</div>
+
+<div class="row two">
+    <article class="node rules">
+        <h3>Joueur humain</h3>
+        <p>Utilise les coordonnées sélectionnées.</p>
+        <div class="link">Accès direct à la phase C.</div>
+    </article>
+
+    <article class="node search">
+        <h3>Intelligence artificielle</h3>
+        <p>
+            Récupère la position, le profil comportemental,
+            la profondeur et le budget de calcul.
+        </p>
+        <div class="link">Continue vers la phase B.</div>
+    </article>
+</div>
+
+<div class="arrow">Chemin IA ou suggestion</div>
+
+<div class="phase">PHASE B · Pendant la recherche IA</div>
+
+<div class="step">
+    <div class="number">3</div>
+    <article class="node search">
+        <h3>Initialisation de la recherche</h3>
+        <ul>
+            <li>Création de Search et configuration des options.</li>
+            <li>Profil comportemental figé.</li>
+            <li>Initialisation des tables et historiques.</li>
+            <li>Échéance temporelle.</li>
+            <li>Trace optionnelle si un mode avancé est actif.</li>
+        </ul>
+    </article>
+</div>
+
+<div class="arrow">Budget commun aux recherches</div>
+
+<div class="step">
+    <div class="number">4</div>
+    <article class="node search">
+        <h3>Dispatch Lazy SMP</h3>
+        <p>
+            En mode parallèle, création de la TT partagée
+            et des workers. Chaque worker possède une copie
+            de la position de départ.
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Chaque worker suit sa stratégie d'itérations</div>
+
+<div class="step">
+    <div class="number">5</div>
+    <article class="node search">
+        <h3>Iterative Deepening</h3>
+        <p>
+            Augmente progressivement la profondeur recherchée.
+            Certains workers peuvent suivre des profondeurs
+            différentes. Un coup légal de secours est conservé.
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Pour chaque profondeur sélectionnée</div>
+
+<div class="step">
+    <div class="number">6</div>
+    <article class="node search">
+        <h3>Préparation de la racine</h3>
+        <div class="row two">
+            <div>
+                <strong>Génération</strong>
+                <ul>
+                    <li>Cases proches des pierres.</li>
+                    <li>Priorités tactiques.</li>
+                    <li>Ordre initial des candidats.</li>
+                </ul>
+            </div>
+            <div>
+                <strong>Analyse tactique</strong>
+                <ul>
+                    <li>Victoires immédiates.</li>
+                    <li>Menaces adverses et défenses sûres.</li>
+                    <li>Fourches et preuves VCF bornées.</li>
+                    <li>Promotion du meilleur coup précédent.</li>
+                </ul>
+            </div>
+        </div>
+    </article>
+</div>
+
+<div class="arrow">Pour chaque candidat racine autorisé</div>
+
+<div class="step">
+    <div class="number">7</div>
+    <article class="node search">
+        <h3>Recherche Negamax</h3>
+        <p>
+            Simule le coup, actualise le hash enfant,
+            puis explore les réponses adverses avec
+            Alpha-Beta, TT, PVS et LMR.
+        </p>
+        <p>
+            <a class="back" href="#negamax">
+                Voir le détail d'un nœud récursif ↓
+            </a>
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Retour du score et restauration du plateau</div>
+
+<div class="step">
+    <div class="number">8</div>
+    <article class="node search">
+        <h3>Fin d'une itération</h3>
+        <ul>
+            <li>Conservation du meilleur résultat terminé.</li>
+            <li>Réutilisation des informations mémorisées.</li>
+            <li>Passage à la profondeur suivante si possible.</li>
+            <li>Sinon conservation du résultat disponible.</li>
+        </ul>
+        <div class="link">
+            Si le budget le permet : retour à l'étape 5.
+        </div>
+    </article>
+</div>
+
+<div class="arrow">Budget atteint ou recherche terminée</div>
+
+<div class="step">
+    <div class="number">9</div>
+    <article class="node search">
+        <h3>Sélection du résultat</h3>
+        <ul>
+            <li>Arrêt et jonction des workers en mode parallèle.</li>
+            <li>Sélection du résultat selon la stratégie Lazy SMP.</li>
+            <li>Agrégation des statistiques.</li>
+            <li>Instantané facultatif de la TT et des traces.</li>
+            <li>Vérification du coup retourné.</li>
+        </ul>
+    </article>
+</div>
+
+<div class="arrow">Suggestion ou coup réel ?</div>
+
+<div class="row two">
+    <article class="node ui">
+        <h3>Suggestion</h3>
+        <p>
+            Affiche le meilleur coup, le score, les statistiques
+            et les éventuelles traces.
+        </p>
+        <div class="link">
+            Fin sans mutation du plateau ni du profil.
+        </div>
+    </article>
+
+    <article class="node rules">
+        <h3>Coup réel</h3>
+        <p>
+            Transmet le coup sélectionné à la gestion
+            de la partie.
+        </p>
+        <div class="link">Continue vers la phase C.</div>
+    </article>
+</div>
+
+<div class="arrow">Chemin commun aux coups humains et IA</div>
+
+<div class="phase">PHASE C · Application du coup réel</div>
+
+<div class="step">
+    <div class="number">10</div>
+    <article class="node rules">
+        <h3>Game::play — vérification initiale</h3>
+        <ul>
+            <li>Coordonnées valides.</li>
+            <li>Intersection vide.</li>
+            <li>Joueur valide.</li>
+            <li>Absence de gagnant préalable.</li>
+        </ul>
+    </article>
+</div>
+
+<div class="arrow">Si la demande est valide</div>
+
+<div class="step">
+    <div class="number">11</div>
+    <article class="node rules">
+        <h3>Pose et captures</h3>
+        <ul>
+            <li>Pose de la pierre.</li>
+            <li>Mise à jour des bitboards et du compteur de tours.</li>
+            <li>Recherche des paires adverses capturables.</li>
+            <li>Retrait des pierres concernées.</li>
+            <li>Mise à jour des compteurs de captures.</li>
+        </ul>
+    </article>
+</div>
+
+<div class="arrow">Vérification du double-trois</div>
+
+<div class="row two">
+    <article class="node danger">
+        <h3>Coup interdit</h3>
+        <p>
+            Double-trois sans capture : annulation de la pose,
+            restauration de l'état et rejet.
+        </p>
+        <div class="link">Fin : même joueur, aucun coup enregistré.</div>
+    </article>
+
+    <article class="node rules">
+        <h3>Coup autorisé</h3>
+        <p>
+            Pas de double-trois interdit, ou exception
+            grâce à une capture réalisée.
+        </p>
+        <div class="link">Continue vers la vérification terminale.</div>
+    </article>
+</div>
+
+<div class="arrow">Détermination du résultat selon les priorités</div>
+
+<div class="step">
+    <div class="number">12</div>
+    <article class="node rules">
+        <h3>Conditions de fin de partie</h3>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Priorité</th>
+                        <th>Condition</th>
+                        <th>Résultat</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr>
+                        <td>1</td>
+                        <td>Dix pierres capturées par le joueur.</td>
+                        <td>Victoire du joueur.</td>
+                    </tr>
+                    <tr>
+                        <td>2</td>
+                        <td>Un cinq adverse a subsisté au coup.</td>
+                        <td>Victoire adverse.</td>
+                    </tr>
+                    <tr>
+                        <td>3</td>
+                        <td>Cinq pierres ou plus non neutralisables
+                            par une capture légale pertinente.</td>
+                        <td>Victoire du joueur.</td>
+                    </tr>
+                    <tr>
+                        <td>4</td>
+                        <td>Plateau plein sans vainqueur.</td>
+                        <td>Match nul.</td>
+                    </tr>
+                    <tr>
+                        <td>5</td>
+                        <td>Aucune condition terminale.</td>
+                        <td>Partie poursuivie.</td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+        <p class="note">
+            Une capture adverse permettant d'atteindre dix pierres
+            est également prise en compte dans l'analyse de défense
+            contre un alignement gagnant.
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Le coup légal est accepté</div>
+
+<div class="phase">PHASE D · Après le coup</div>
+
+<div class="step">
+    <div class="number">13</div>
+    <article class="node rules">
+        <h3>Enregistrement du coup réel</h3>
+        <ul>
+            <li>Conservation du nouvel état.</li>
+            <li>Ajout des coordonnées et du joueur à l'historique.</li>
+            <li>Observation des alignements et captures.</li>
+            <li>Actualisation du profil comportemental.</li>
+        </ul>
+    </article>
+</div>
+
+<div class="arrow">Construction de la réponse</div>
+
+<div class="step">
+    <div class="number">14</div>
+    <article class="node ui">
+        <h3>Sérialisation JSON et affichage</h3>
+        <ul>
+            <li>Plateau, tours, captures et gagnant.</li>
+            <li>Historique et profil dynamique.</li>
+            <li>Dernières statistiques de recherche disponibles.</li>
+            <li>Visualisations mises à jour selon le mode actif.</li>
+        </ul>
+    </article>
+</div>
+
+<div class="arrow">La partie est-elle terminée ?</div>
+
+<div class="row two">
+    <article class="node rules">
+        <h3>Non</h3>
+        <p>
+            Le joueur suivant peut jouer.
+            En mode automatique, une nouvelle recherche peut démarrer.
+        </p>
+        <div class="link">Retour à l'étape 1.</div>
+    </article>
+
+    <article class="node danger">
+        <h3>Oui</h3>
+        <p>
+            Affichage du gagnant ou du match nul.
+            Les nouveaux coups sont interdits.
+        </p>
+        <div class="link">
+            Sauvegarde, relecture, annulation ou nouvelle partie.
+        </div>
+    </article>
+</div>
+
+</div>
+</section>
+
+
+<!-- ===================================================
+     DETAIL DU NOEUD RECURSIF
+     =================================================== -->
+
+<section id="negamax">
+<h2>03 — À l'intérieur d'un nœud Negamax</h2>
+
+<p class="subtitle">
+    Schéma détaillé des mécanismes qui interviennent lors
+    de l'exploration d'une position simulée.
+</p>
+
+<div class="diagram">
+
+<article class="node search">
+    <h3>Entrée dans Negamax</h3>
+    <span class="file">
+        position · joueur · profondeur · alpha · beta · hash
+    </span>
+    <p>Contrôle temporel et comptabilisation du nœud.</p>
+</article>
+
+<div class="arrow">Conditions d'arrêt</div>
+
+<div class="row three">
+    <article class="node danger">
+        <h3>Interruption</h3>
+        <p>
+            Échéance atteinte ou annulation coopérative.
+            Les objets RAII restaurent les états temporaires.
+        </p>
+    </article>
+
+    <article class="node rules">
+        <h3>Position terminale</h3>
+        <p>Retour d'un score de victoire, défaite ou nul.</p>
+    </article>
+
+    <article class="node memory">
+        <h3>Profondeur épuisée</h3>
+        <p>
+            Évaluation de la position si nécessaire,
+            avec le profil de recherche figé.
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Si une exploration supplémentaire est nécessaire</div>
+
+<article class="node memory">
+    <h3>Consultation de la table de transposition</h3>
+    <p>Recherche de la clé Zobrist complète de la position.</p>
+
+    <div class="row three">
+        <article class="node memory">
+            <h3>EXACT</h3>
+            <p>Résultat réutilisable si sa profondeur convient.</p>
+        </article>
+        <article class="node memory">
+            <h3>LOWER</h3>
+            <p>Borne inférieure pouvant permettre une coupure.</p>
+        </article>
+        <article class="node memory">
+            <h3>UPPER</h3>
+            <p>Borne supérieure pouvant permettre une coupure.</p>
+        </article>
+    </div>
+
+    <div class="link">
+        Entrée insuffisante : le meilleur coup mémorisé
+        peut encore améliorer l'ordre d'exploration.
+    </div>
+</article>
+
+<div class="arrow">Si la TT ne permet pas de retourner immédiatement</div>
+
+<article class="node search">
+    <h3>Génération et classement</h3>
+    <ul>
+        <li>Candidats géométriques et tactiques.</li>
+        <li>Priorité du meilleur coup TT.</li>
+        <li>Killer Moves et History Heuristic.</li>
+        <li>Diversification éventuelle des workers.</li>
+    </ul>
+</article>
+
+<div class="arrow">Boucle sur les coups candidats</div>
+
+<div class="row two">
+    <article class="node rules">
+        <h3>ScopedMove / Apply</h3>
+        <ul>
+            <li>Vérification de la légalité.</li>
+            <li>Pose temporaire et captures.</li>
+            <li>Enregistrement des cellules modifiées.</li>
+            <li>Préparation des informations d'annulation.</li>
+        </ul>
+    </article>
+
+    <article class="node danger">
+        <h3>Si le coup est illégal</h3>
+        <p>
+            Aucun descendant n'est exploré.
+            Le moteur continue avec le candidat suivant.
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Transition valide</div>
+
+<div class="row two">
+    <article class="node memory">
+        <h3>Hash enfant</h3>
+        <p>
+            Mise à jour incrémentale par XOR des pierres
+            ajoutées ou retirées et des métadonnées.
+        </p>
+    </article>
+
+    <article class="node memory">
+        <h3>Cache d'évaluation</h3>
+        <p>
+            Transition préparée et matérialisée seulement
+            si nécessaire. Les anciennes contributions
+            sont sauvegardées.
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Choix de la profondeur et de la fenêtre</div>
+
+<div class="row three">
+    <article class="node search">
+        <h3>Recherche normale</h3>
+        <p>Exploration avec la profondeur et la fenêtre prévues.</p>
+    </article>
+
+    <article class="node search">
+        <h3>Scout PVS</h3>
+        <p>
+            Fenêtre réduite pour tester rapidement
+            si le coup peut améliorer alpha.
+        </p>
+    </article>
+
+    <article class="node search">
+        <h3>Réduction LMR</h3>
+        <p>
+            Profondeur réduite pour certains coups tardifs.
+            Les protections tactiques limitent ces réductions.
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Appel récursif sur la position enfant</div>
+
+<article class="node search">
+    <h3>Récursion Negamax</h3>
+    <p>
+        Inversion du joueur, de la fenêtre et du score retourné.
+        Une nouvelle recherche peut être déclenchée si un scout
+        ou une recherche réduite est insuffisant.
+    </p>
+    <div class="link">
+        Le descendant répète lui-même ce cycle.
+    </div>
+</article>
+
+<div class="arrow">Retour de la récursion</div>
+
+<article class="node rules">
+    <h3>Undo et restauration</h3>
+    <ul>
+        <li>Restauration du cache incrémental matérialisé.</li>
+        <li>Restauration des pierres posées et capturées.</li>
+        <li>Restauration des bitboards et compteurs.</li>
+        <li>Réutilisation du hash parent conservé.</li>
+    </ul>
+</article>
+
+<div class="arrow">Comparaison du score avec la fenêtre</div>
+
+<div class="row two">
+    <article class="node search">
+        <h3>Pas de coupure</h3>
+        <p>
+            Actualisation éventuelle du meilleur score et d'alpha.
+            Exploration du candidat suivant.
+        </p>
+    </article>
+
+    <article class="node danger">
+        <h3>Coupure Beta</h3>
+        <p>
+            La fenêtre permet d'arrêter cette exploration.
+            Mise à jour éventuelle des Killer Moves,
+            de l'historique et des compteurs.
+        </p>
+    </article>
+</div>
+
+<div class="arrow">Fin de l'exploration du nœud</div>
+
+<article class="node memory">
+    <h3>Stockage dans la TT</h3>
+    <p>
+        Enregistre, lorsque les conditions le permettent,
+        la clé, la profondeur, le meilleur coup et le score
+        avec sa borne EXACT, LOWER ou UPPER.
+    </p>
+</article>
+
+<div class="arrow">Retour au nœud parent</div>
+
+<article class="node search">
+    <h3>Score retourné</h3>
+    <p>
+        Le parent utilise ce résultat pour poursuivre
+        ou interrompre sa propre exploration.
+    </p>
+</article>
+
+<div class="note">
+    Ce schéma décrit les principaux mécanismes et leurs dépendances.
+    Les raccourcis tactiques et les retours anticipés peuvent éviter
+    plusieurs étapes. Il ne représente pas une trace exhaustive
+    des instructions exécutées pour chaque nœud.
+</div>
+
+</div>
+</section>
+
+
+<!-- ===================================================
+     INVARIANTS
+     =================================================== -->
+
+<section id="invariants">
+<h2>04 — Invariants du moteur</h2>
+
+<div class="row three">
+
+    <article class="node rules">
+        <h3>État réel ≠ état simulé</h3>
+        <p>
+            Une recherche ne doit jamais modifier la partie réelle.
+            Seul un coup accepté par le gestionnaire de partie
+            est conservé.
+        </p>
+    </article>
+
+    <article class="node memory">
+        <h3>Hash cohérent</h3>
+        <p>
+            Le hash incrémental d'une transition doit être
+            identique au hash recalculé intégralement.
+        </p>
+    </article>
+
+    <article class="node memory">
+        <h3>Cache cohérent</h3>
+        <p>
+            L'évaluation incrémentale doit produire le même score
+            que l'évaluation complète pour un même profil.
+        </p>
+    </article>
+
+    <article class="node rules">
+        <h3>Undo exact</h3>
+        <p>
+            La restauration doit retrouver le plateau,
+            les bitboards, les compteurs et les contributions
+            précédentes.
+        </p>
+    </article>
+
+    <article class="node search">
+        <h3>Recherche interrompue</h3>
+        <p>
+            Une itération incomplète ne remplace pas
+            le dernier résultat terminé.
+        </p>
+    </article>
+
+    <article class="node ui">
+        <h3>Inspection non destructive</h3>
+        <p>
+            Les visualisations utilisent des copies temporaires
+            ou des traces associées à leur position d'origine.
+        </p>
+    </article>
+
+</div>
+
+<div class="diagram" style="margin-top:16px">
+    <h3>Points importants pour la soutenance</h3>
+
+    <details>
+        <summary>Pourquoi le hash est-il sur 64 bits ?</summary>
+        <p>
+            Pour identifier rapidement une position avec une clé
+            compacte. Les collisions restent théoriquement possibles.
+        </p>
+    </details>
+
+    <details>
+        <summary>Pourquoi conserver des bornes dans la TT ?</summary>
+        <p>
+            Alpha-Beta ne calcule pas toujours une valeur exacte.
+            Une borne correctement mémorisée peut néanmoins
+            suffire à éviter une exploration ultérieure.
+        </p>
+    </details>
+
+    <details>
+        <summary>Pourquoi utiliser Apply/Undo ?</summary>
+        <p>
+            Pour éviter une copie complète du plateau à chaque
+            descendant et restaurer uniquement les données concernées.
+        </p>
+    </details>
+
+    <details>
+        <summary>Pourquoi une évaluation incrémentale ?</summary>
+        <p>
+            Une pose et ses captures ne modifient qu'une partie
+            des lignes du plateau. Les autres contributions
+            peuvent être réutilisées.
+        </p>
+    </details>
+
+    <details>
+        <summary>Pourquoi plusieurs workers Lazy SMP ?</summary>
+        <p>
+            Les recherches peuvent explorer des chemins différents,
+            tout en partageant les informations mémorisées dans la TT.
+            Le gain n'est pas nécessairement proportionnel
+            au nombre de threads.
+        </p>
+    </details>
+
+    <details>
+        <summary>Pourquoi figer le profil comportemental ?</summary>
+        <p>
+            Pour que toutes les positions simulées d'une recherche
+            soient évaluées avec les mêmes paramètres.
+            Le profil évolue uniquement après les coups réels.
+        </p>
+    </details>
+
+    <details>
+        <summary>Une entrée TT EXACT est-elle toujours la vérité absolue ?</summary>
+        <p>
+            Non. Elle représente un résultat exact relativement
+            à une recherche et à sa profondeur, pas nécessairement
+            la valeur théorique parfaite de la partie.
+        </p>
+    </details>
+
+    <details>
+        <summary>Pourquoi distinguer profondeur retenue et visitée ?</summary>
+        <p>
+            Une résolution tactique anticipée peut terminer
+            une itération sans parcourir toute la profondeur
+            nominalement demandée.
+        </p>
+    </details>
+</div>
+</section>
+
+
+<!-- ===================================================
+     ORGANISATION DES FICHIERS
+     =================================================== -->
+
+<section id="fichiers">
+<h2>05 — Correspondance avec les fichiers source</h2>
+
+<div class="diagram table-wrap">
+<table>
+<thead>
+    <tr>
+        <th>Fichier ou répertoire</th>
+        <th>Responsabilité principale</th>
+    </tr>
+</thead>
+<tbody>
+    <tr><td>src/app/main.cpp</td><td>Entrée du programme et modes de lancement.</td></tr>
+    <tr><td>src/game/Game.hpp / src/game/Game.cpp</td><td>État, bitboards et règles du jeu.</td></tr>
+    <tr><td>src/game/ScopedMove.hpp</td><td>Transitions réversibles avec restauration automatique.</td></tr>
+    <tr><td>src/evaluation/Evaluation.hpp / src/evaluation/Evaluation.cpp</td><td>Heuristique et cache incrémental.</td></tr>
+    <tr><td>src/evaluation/Behavior.hpp</td><td>Observation et adaptation comportementale.</td></tr>
+    <tr><td>src/search/Search.hpp / src/search/Search.cpp</td><td>Configuration et interface de recherche.</td></tr>
+    <tr><td>search/Candidates.cpp</td><td>Génération et classement des candidats.</td></tr>
+    <tr><td>search/RootSearch.cpp</td><td>Analyse tactique et recherche à la racine.</td></tr>
+    <tr><td>search/Negamax.cpp</td><td>Recherche récursive et coupures.</td></tr>
+    <tr><td>search/IterativeDeepening.cpp</td><td>Profondeurs progressives et échéance.</td></tr>
+    <tr><td>search/MoveOrdering.hpp</td><td>Priorités de recherche.</td></tr>
+    <tr><td>search/LMR.hpp</td><td>Réductions et protections tactiques.</td></tr>
+    <tr><td>search/SearchInternal.hpp</td><td>Utilitaires internes de recherche.</td></tr>
+    <tr><td>search/SearchResult.hpp</td><td>Résultats et compteurs.</td></tr>
+    <tr><td>src/tactics/ThreatSearch.hpp / src/tactics/ThreatProof.hpp</td><td>Recherche de preuves tactiques.</td></tr>
+    <tr><td>src/memory/Zobrist.hpp</td><td>Hachage et transitions incrémentales.</td></tr>
+    <tr><td>src/memory/Transposition.hpp</td><td>Table de transposition privée.</td></tr>
+    <tr><td>src/parallel/Parallel.hpp / src/parallel/Parallel.cpp</td><td>Interface et configuration parallèle.</td></tr>
+    <tr><td>parallel/LazySMP.cpp</td><td>Exécution et sélection des workers.</td></tr>
+    <tr><td>src/memory/SharedTT.*</td><td>Table de transposition concurrente.</td></tr>
+    <tr><td>src/memory/SharedTTConfig.hpp</td><td>Configuration de la table partagée.</td></tr>
+    <tr><td>parallel/Affinity.*</td><td>Affinité CPU des workers.</td></tr>
+    <tr><td>parallel/Common.hpp</td><td>Utilitaires de recherche parallèle.</td></tr>
+    <tr><td>src/diagnostics/Profiling.hpp</td><td>Mesures temporelles.</td></tr>
+    <tr><td>src/protocol/Protocol.hpp / src/protocol/Protocol.cpp</td><td>Communication moteur et arbitre.</td></tr>
+    <tr><td>src/web/Web.hpp / src/web/HttpServer.cpp / Routes.cpp / WebGame.cpp / GameJson.cpp</td><td>Serveur HTTP et partie interactive.</td></tr>
+    <tr><td>src/web/inspection/Inspector.hpp</td><td>Inspection de la position et des transitions.</td></tr>
+    <tr><td>src/diagnostics/SearchTrace.hpp</td><td>Enregistrement optionnel des recherches.</td></tr>
+    <tr><td>src/web/inspection/InspectorTrace.hpp</td><td>Sérialisation JSON des traces.</td></tr>
+    <tr><td>web/index.html</td><td>Interface principale.</td></tr>
+    <tr><td>web/js/inspection/</td><td>Visualisations liées au plateau.</td></tr>
+    <tr><td>web/js/inspection/search.js</td><td>Visualisations des données de recherche.</td></tr>
+    <tr><td>web/architecture.html</td><td>Documentation graphique du moteur.</td></tr>
+    <tr><td>tests/</td><td>Tests des règles, recherche et structures.</td></tr>
+    <tr><td>scripts/</td><td>Validation, mesures et diagnostics.</td></tr>
+    <tr><td>Makefile</td><td>Compilation, tests et nettoyage.</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<footer>
+    Gomoku · École 42 · Documentation de l'architecture.
+    <p>
+        Schémas pédagogiques statiques.
+        Les données d'exécution réelles sont disponibles
+        dans l'inspecteur du plateau.
+    </p>
+    <a class="back" href="/">← Retour à la partie</a>
+</footer>
+
+</main>
+</body>
+</html>

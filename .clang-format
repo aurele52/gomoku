@@ -1,0 +1,51 @@
+---
+Language: Cpp
+BasedOnStyle: LLVM
+Standard: c++17
+
+# Indentation
+IndentWidth: 4
+ContinuationIndentWidth: 4
+TabWidth: 4
+UseTab: Never
+
+# Lisibilite
+ColumnLimit: 100
+MaxEmptyLinesToKeep: 1
+BreakBeforeBraces: Attach
+NamespaceIndentation: None
+AccessModifierOffset: -4
+
+# Pointeurs et references
+DerivePointerAlignment: false
+PointerAlignment: Left
+ReferenceAlignment: Pointer
+
+# Instructions courtes
+AllowShortFunctionsOnASingleLine: None
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortBlocksOnASingleLine: Never
+
+# Espacement
+SpaceBeforeParens: ControlStatements
+SpaceAfterCStyleCast: false
+SpaceBeforeAssignmentOperators: true
+SpacesInContainerLiterals: false
+
+# Preserver les dependances
+SortIncludes: Never
+SortUsingDeclarations: Never
+IncludeBlocks: Preserve
+
+# Preserver le contenu
+ReflowComments: false
+BreakStringLiterals: false
+FixNamespaceComments: false
+
+# Ne pas transformer les instructions
+InsertBraces: false
+RemoveBracesLLVM: false
+RemoveSemicolon: false
+QualifierAlignment: Leave
+...
