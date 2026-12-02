@@ -1,5 +1,4 @@
 # Compilation
-/Gomoku
 /build/
 *.o
 *.d
